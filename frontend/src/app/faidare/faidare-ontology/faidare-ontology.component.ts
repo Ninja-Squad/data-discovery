@@ -1,14 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  inject,
-  linkedSignal,
-  Resource,
-  resourceFromSnapshots,
-  ResourceSnapshot,
-  signal
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { rxResource, toSignal } from '@angular/core/rxjs-interop';
 import { debounce, form, FormField } from '@angular/forms/signals';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -20,6 +10,7 @@ import {
   OntologyPayload,
   OntologyService
 } from '../../ontology.service';
+import { withPreviousValue } from '../../resource';
 import { NodeDetailsComponent } from '../node-details/node-details.component';
 import { OntologyNodeTypeComponent } from '../ontology-node-type/ontology-node-type.component';
 import { TypedNodeDetails } from '../ontology.model';
@@ -31,20 +22,6 @@ interface TreeViewModel {
   tree: Array<TreeNode<OntologyPayload>>;
   textAccessor: TextAccessor<OntologyPayload>;
   highlightedNodePredicate: PayloadPredicate<OntologyPayload> | undefined;
-}
-
-/** Keeps stale language data while replacements load so the tree preserves expansion and highlight state. */
-function withPreviousValue<T>(input: Resource<T>): Resource<T> {
-  const snapshots = linkedSignal<ResourceSnapshot<T>, ResourceSnapshot<T>>({
-    source: () => input.snapshot(),
-    computation: (snapshot, previous) => {
-      if (snapshot.status === 'loading' && previous?.value.status === 'resolved') {
-        return { status: 'loading', value: previous.value.value };
-      }
-      return snapshot;
-    }
-  });
-  return resourceFromSnapshots(snapshots);
 }
 
 @Component({

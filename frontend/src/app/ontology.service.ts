@@ -101,6 +101,11 @@ export interface TreeI18n {
   names: Record<OntologyNodeType, Record<string, string>>;
 }
 
+export interface OntologyTreeOptions {
+  selectableVariableIds: Array<string>;
+  selectedVariableIds: Array<string>;
+}
+
 export const ONTOLOGY_LANGUAGES = ['EN', 'FR', 'ES', 'DE', 'JP'] as const;
 export type OntologyLanguage = (typeof ONTOLOGY_LANGUAGES)[number];
 
@@ -136,10 +141,7 @@ export class OntologyService {
     this.preferredLanguage = language;
   }
 
-  getTree(options: {
-    selectableVariableIds: Array<string>;
-    selectedVariableIds: Array<string>;
-  }): Observable<Array<TreeNode<OntologyPayload>>> {
+  getTree(options: OntologyTreeOptions): Observable<Array<TreeNode<OntologyPayload>>> {
     const setOfSelectableVariableIds = new Set(options.selectableVariableIds);
     const isVariableSelectable = (variableId: string) => setOfSelectableVariableIds.has(variableId);
     return this.tree$.pipe(
