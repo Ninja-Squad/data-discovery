@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap';
-import { of, Subject } from 'rxjs';
+import { of, ReplaySubject, Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { createMock, MockObject } from '../../../test/mock';
@@ -75,8 +75,9 @@ describe('OntologyAggregationModalComponent', () => {
 
     ontologyService.getPreferredLanguage.mockReturnValue('FR');
 
-    treeSubject = new Subject<Array<TreeNode<OntologyPayload>>>();
-    treeI18nSubject = new Subject<TreeI18n>();
+    // Start without a response, but replay it if the resource subscribes after it arrives.
+    treeSubject = new ReplaySubject<Array<TreeNode<OntologyPayload>>>(1);
+    treeI18nSubject = new ReplaySubject<TreeI18n>(1);
 
     ontologyService.getTree.mockReturnValue(treeSubject);
     ontologyService.getTreeI18n.mockReturnValue(treeI18nSubject);
@@ -162,6 +163,7 @@ describe('OntologyAggregationModalComponent', () => {
 
     treeSubject.next(tree);
     treeI18nSubject.next(treeI18n);
+    await tester.fixture.whenStable();
 
     await expect.element(tester.tree).toBeInTheDocument();
     await expect.element(tester.treeFilter).toHaveValue('');
@@ -185,6 +187,7 @@ describe('OntologyAggregationModalComponent', () => {
       selectedVariableIds: ['v2']
     });
     expect(ontologyService.getTreeI18n).toHaveBeenCalledWith('FR');
+    expect(ontologyService.setPreferredLanguage).not.toHaveBeenCalled();
   });
 
   describe('once initialized', () => {
@@ -204,6 +207,23 @@ describe('OntologyAggregationModalComponent', () => {
       await tester.treeFilter.fill('');
 
       await expect.element(tester.tree).toMatchTextContent('TC1');
+    });
+
+    test('should debounce typing but apply the filter immediately on blur', async () => {
+      const input = tester.treeFilter.element() as HTMLInputElement;
+      input.focus();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      input.value = 'TC45';
+      input.dispatchEvent(new Event('input'));
+      tester.fixture.detectChanges();
+
+      await vi.advanceTimersByTimeAsync(399);
+      tester.fixture.detectChanges();
+      expect(tester.nodeContaining('TC1')).not.toBeNull();
+
+      input.blur();
+      tester.fixture.detectChanges();
+      expect(tester.nodeContaining('TC1')).toBeNull();
     });
 
     test('should highlight ontology node', async () => {
@@ -245,46 +265,66 @@ describe('OntologyAggregationModalComponent', () => {
       await expect.element(tester.nodeDetails).toMatchTextContent('V2');
     });
 
-    test('should change the language', async () => {
+    test('should keep the tree and details visible while changing the language', async () => {
+      // Highlight a node and load its details in the initial language.
       ontologyService.getOntology.mockReturnValue(
         of({ ontologyName: 'O1', links: [] } as OntologyDetails)
       );
       tester.nodeContaining('O1')!.click();
+      await expect.element(tester.nodeDetails).toMatchTextContent('O1');
+
+      // Switch to Spanish, leaving the new labels and details pending.
+      const translatedTree = new Subject<TreeI18n>();
+      const translatedDetails = new Subject<OntologyDetails>();
+      ontologyService.getTreeI18n.mockReturnValue(translatedTree);
+      ontologyService.getOntology.mockReturnValue(translatedDetails);
+
+      await tester.language.selectOptions('Español');
+      tester.fixture.detectChanges();
+
+      // The preference changes immediately, but the existing labels and details stay visible.
+      await expect.element(tester.language).toHaveDisplayValue('Español');
+      await expect.element(tester.tree).toMatchTextContent('O1');
+      await expect.element(tester.nodeDetails).toMatchTextContent('O1');
+      expect(ontologyService.setPreferredLanguage).toHaveBeenCalledExactlyOnceWith('ES');
+      expect(ontologyService.getTreeI18n).toHaveBeenLastCalledWith('ES');
+      expect(ontologyService.getOntology).toHaveBeenLastCalledWith('o1', 'ES');
+
+      // Resolve both requests and check that the new translations replace the old ones.
+      translatedTree.next({
+        language: 'ES',
+        names: { ...treeI18n.names, ONTOLOGY: { o1: 'Hola O1' } }
+      });
+      translatedDetails.next({ ontologyName: 'Hola O1', links: [] } as OntologyDetails);
+
+      await expect.element(tester.tree).toMatchTextContent('Hola O1');
+      await expect.element(tester.nodeDetails).toMatchTextContent('Hola O1');
+    });
+
+    test('should keep the selection editable and recover when translated labels fail to load', async () => {
+      tester.nodeCheckboxContaining('V1')!.click();
+      const spanishLabels = new Subject<TreeI18n>();
+      ontologyService.getTreeI18n.mockReturnValue(spanishLabels);
+
+      await tester.language.selectOptions('Español');
+      tester.fixture.detectChanges();
+      spanishLabels.error(new Error('Spanish labels unavailable'));
+      await tester.fixture.whenStable();
+
+      await expect.element(tester.tree).toMatchTextContent('O1');
+      expect(tester.nodeCheckboxContaining('V1')?.checked).toBe(true);
+      expect(tester.nodeCheckboxContaining('V2')?.checked).toBe(true);
+      tester.nodeCheckboxContaining('V2')!.click();
 
       ontologyService.getTreeI18n.mockReturnValue(
-        of({
-          language: 'ES',
-          names: {
-            ONTOLOGY: {
-              o1: 'Ola O1'
-            },
-            TRAIT_CLASS: {
-              tc1: 'TC1'
-            },
-            TRAIT: {
-              t1: 'T1'
-            },
-            VARIABLE: {
-              v1: 'V1',
-              v2: 'V2',
-              v3: 'V3'
-            }
-          }
-        })
+        of({ language: 'DE', names: { ...treeI18n.names, ONTOLOGY: { o1: 'Deutsch O1' } } })
       );
-      ontologyService.getOntology.mockReturnValue(
-        of({ ontologyName: 'Ola O1', links: [] } as OntologyDetails)
-      );
+      await tester.language.selectOptions('Deutsch');
 
-      const select = tester.language.element() as HTMLSelectElement;
-      const option = Array.from(select.options).find(opt => opt.textContent === 'Español');
-      if (option) {
-        select.value = option.value;
-        select.dispatchEvent(new Event('change'));
-      }
-
-      await expect.element(tester.tree).toMatchTextContent('Ola O1');
-      await expect.element(tester.nodeDetails).toMatchTextContent('Ola O1');
+      await expect.element(tester.tree).toMatchTextContent('Deutsch O1');
+      expect(ontologyService.setPreferredLanguage).toHaveBeenLastCalledWith('DE');
+      await tester.ok.click();
+      expect(activeModal.close).toHaveBeenCalledWith(['v1']);
     });
 
     test('should cancel', async () => {

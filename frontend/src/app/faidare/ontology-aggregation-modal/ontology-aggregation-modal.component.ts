@@ -2,32 +2,26 @@ import { DecimalPipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
-  DestroyRef,
+  computed,
   inject,
-  Signal,
+  linkedSignal,
   signal
 } from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { rxResource } from '@angular/core/rxjs-interop';
+import { debounce, form, FormField } from '@angular/forms/signals';
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap';
 import { TranslateDirective, TranslatePipe } from '@ngx-translate/core';
-import {
-  combineLatest,
-  debounceTime,
-  defer,
-  map,
-  Observable,
-  startWith,
-  Subject,
-  switchMap
-} from 'rxjs';
+import { map, Observable } from 'rxjs';
 import { Aggregation } from '../../models/page';
 import {
   ONTOLOGY_LANGUAGES,
   OntologyLanguage,
   OntologyPayload,
-  OntologyService
+  OntologyService,
+  OntologyTreeOptions,
+  TreeI18n
 } from '../../ontology.service';
+import { withPreviousValue } from '../../resource';
 import { NodeDetailsComponent } from '../node-details/node-details.component';
 import { OntologyNodeTypeComponent } from '../ontology-node-type/ontology-node-type.component';
 import { TypedNodeDetails } from '../ontology.model';
@@ -46,7 +40,7 @@ interface TreeViewModel {
   styleUrl: './ontology-aggregation-modal.component.scss',
   imports: [
     DecimalPipe,
-    ReactiveFormsModule,
+    FormField,
     TranslateDirective,
     TranslatePipe,
     OntologyNodeTypeComponent,
@@ -56,62 +50,89 @@ interface TreeViewModel {
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class OntologyAggregationModalComponent {
+  /** Returns the selected IDs to the caller, or dismisses the modal without a result. */
   private readonly modal = inject(NgbActiveModal);
+  /** Supplies ontology data and remembers the preferred language across modal openings. */
   private readonly ontologyService = inject(OntologyService);
-  private readonly destroyRef = inject(DestroyRef);
-  private readonly fb = inject(NonNullableFormBuilder);
 
-  readonly treeFilterCtrl = this.fb.control('');
-  readonly languageCtrl = this.fb.control<OntologyLanguage>('FR');
+  /** Holds the applied filter text and the current ontology language. */
+  private readonly filterFormValue = signal({
+    treeFilter: '',
+    language: this.ontologyService.getPreferredLanguage()
+  });
+  /** Binds the search and language controls, debouncing only the search input. */
+  readonly filterForm = form(this.filterFormValue, path => {
+    debounce(path.treeFilter, 400);
+  });
+  /** Keeps filter edits from triggering language-dependent requests. */
+  private readonly language = computed(() => this.filterFormValue().language);
+  /** Languages offered in the modal's selector. */
   readonly languages = ONTOLOGY_LANGUAGES;
-  readonly treeView = signal<TreeViewModel | undefined>(undefined);
-  private readonly highlightedNodeSubject = new Subject<NodeInformation<OntologyPayload>>();
-  readonly highlightedNodeDetails: Signal<TypedNodeDetails | undefined>;
+
+  /** Supplies selectable and initially selected IDs; loading starts once prepare() sets them. */
+  private readonly treeOptions = signal<OntologyTreeOptions | undefined>(undefined);
+  /** Loads the tree structure independently of filtering and language changes. */
+  private readonly tree = rxResource({
+    params: this.treeOptions,
+    stream: ({ params }) => this.ontologyService.getTree(params)
+  });
+  /** Loads the node labels for the selected language. */
+  private readonly treeI18n = rxResource({
+    params: () => (this.treeOptions() ? this.language() : undefined),
+    stream: ({ params: language }) => this.ontologyService.getTreeI18n(language)
+  });
+  /** Uses the last successful labels while replacements load or if they fail. */
+  private readonly textAccessor = linkedSignal<
+    TreeI18n | undefined,
+    TextAccessor<OntologyPayload> | undefined
+  >({
+    source: () => (this.treeI18n.hasValue() ? this.treeI18n.value() : undefined),
+    computation: (labels, previous) => {
+      if (!labels) {
+        return previous?.value;
+      }
+      return payload => labels.names[payload.type][payload.id];
+    }
+  });
+  /** Supplies the tree inputs once the structure and labels are both available. */
+  readonly treeView = computed<TreeViewModel | undefined>(() => {
+    const textAccessor = this.textAccessor();
+    if (!this.tree.hasValue() || !textAccessor) {
+      return undefined;
+    }
+    return { tree: this.tree.value(), textAccessor, filter: this.filterFormValue().treeFilter };
+  });
+
+  /** Identifies the node shown in the details pane, independently of checkbox selection. */
+  private readonly highlightedPayload = signal<OntologyPayload | undefined>(undefined);
+  /** Loads localized details and keeps the previous result visible during loading. */
+  private readonly details = withPreviousValue(
+    rxResource({
+      params: () => {
+        const payload = this.highlightedPayload();
+        return payload ? { payload, language: this.language() } : undefined;
+      },
+      stream: ({ params }) => this.getTypedNodeDetails(params.payload, params.language)
+    })
+  );
+  /** Details to render, if any have loaded. */
+  readonly highlightedNodeDetails = computed(() =>
+    this.details.hasValue() ? this.details.value() : undefined
+  );
+  /** Checked nodes whose IDs are returned when the user confirms. */
   readonly selectedNodes = signal<Array<NodeInformation<OntologyPayload>>>([]);
-  // not readonly for testing purposes
+  /** Maximum number of nodes the user may confirm; writable for tests. */
   maxSelectedNodes = 20;
 
-  constructor() {
-    this.languageCtrl.setValue(this.ontologyService.getPreferredLanguage());
-    this.languageCtrl.valueChanges
-      .pipe(takeUntilDestroyed())
-      .subscribe(language => this.ontologyService.setPreferredLanguage(language));
-
-    this.highlightedNodeDetails = toSignal(
-      combineLatest([
-        this.languageCtrl.valueChanges.pipe(startWith(this.languageCtrl.value)),
-        this.highlightedNodeSubject
-      ]).pipe(
-        switchMap(([language, nodeInformation]) => {
-          const payload = nodeInformation.payload as OntologyPayload;
-          return this.getTypedNodeDetails(payload, language);
-        })
-      )
-    );
-  }
-
   prepare(aggregation: Aggregation, selectedKeys: Array<string>) {
-    const tree$ = this.ontologyService.getTree({
+    this.treeOptions.set({
       selectableVariableIds: aggregation.buckets.map(bucket => bucket.key),
       selectedVariableIds: selectedKeys
     });
+  }
 
-    const textAccessor$: Observable<TextAccessor<OntologyPayload>> = defer(() =>
-      this.languageCtrl.valueChanges.pipe(
-        startWith(this.languageCtrl.value),
-        switchMap((language: OntologyLanguage) => this.ontologyService.getTreeI18n(language)),
-        map(treeI18n => (payload: OntologyPayload) => treeI18n.names[payload.type][payload.id])
-      )
-    );
-
-    const filter$ = this.treeFilterCtrl.valueChanges.pipe(debounceTime(400), startWith(''));
-
-    combineLatest([tree$, textAccessor$, filter$])
-      .pipe(
-        map(([tree, textAccessor, filter]) => ({ tree, textAccessor, filter })),
-        takeUntilDestroyed(this.destroyRef)
-      )
-      .subscribe(treeView => this.treeView.set(treeView));
+  languageChanged() {
+    this.ontologyService.setPreferredLanguage(this.filterFormValue().language);
   }
 
   private getTypedNodeDetails(
@@ -140,7 +161,7 @@ export class OntologyAggregationModalComponent {
 
   highlightNode(information: NodeInformation<OntologyPayload> | undefined) {
     if (information) {
-      this.highlightedNodeSubject.next(information);
+      this.highlightedPayload.set(information.payload);
     }
   }
 
