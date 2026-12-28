@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 
 import fr.inra.urgi.datadiscovery.ontology.OntologyConfig;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webclient.test.autoconfigure.WebClientTest;
@@ -15,6 +16,8 @@ import org.springframework.context.annotation.Import;
  *
  * @author JB Nizet
  */
+// Re-enable once the live BrAPI ontology endpoints respond again.
+@Disabled("URGI's live BrAPI ontology endpoints are timing out")
 @WebClientTest
 @Import({OntologyConfig.class, OntologyApiService.class})
 class OntologyApiServiceTest {

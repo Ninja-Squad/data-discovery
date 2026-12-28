@@ -16,6 +16,7 @@ import fr.inra.urgi.datadiscovery.ontology.api.OntologyApiService;
 import fr.inra.urgi.datadiscovery.ontology.state.TreeI18n;
 import fr.inra.urgi.datadiscovery.ontology.state.TreeNode;
 import fr.inra.urgi.datadiscovery.ontology.state.TreeNodeType;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -26,6 +27,9 @@ import org.springframework.web.reactive.function.client.WebClient;
  *
  * @author Copilot
  */
+// Re-enable when beta BrAPI is back. URGI expects services to reopen on January 4, 2027.
+// https://urgi.versailles.inrae.fr/news/2026-12-11-urgi-platform-holiday-shutdown#english-version
+@Disabled("URGI's public beta BrAPI is temporarily unavailable")
 class OntologyServiceIT {
 
     private static final String PUBLIC_BETA_BRAPI_BASE_URL = "https://beta-urgi.versailles.inrae.fr/faidare/brapi";
