@@ -10,9 +10,8 @@ import {
 } from '@angular/core';
 import { TranslateService } from '@ngx-translate/core';
 import L from 'leaflet';
+import { MarkerClusterGroup } from 'leaflet.markercluster';
 import { FaidareDocumentModel } from '../../faidare-document.model';
-// Keep this after Leaflet: the plugin reads the global L during initialization.
-import 'leaflet.markercluster';
 
 @Component({
   selector: 'dd-faidare-map',
@@ -37,7 +36,8 @@ export class FaidareMapComponent {
         map = this.createMap(elementRef.nativeElement);
       }
 
-      const clusterGroup = L.markerClusterGroup();
+      // The plugin supports Leaflet 1.9 at runtime, but its bundled types target Leaflet 2.
+      const clusterGroup = new MarkerClusterGroup() as unknown as L.FeatureGroup;
       const markers = this.createMarkers();
       markers.forEach(marker => clusterGroup.addLayer(marker));
       map.fitBounds(L.featureGroup(markers).getBounds());
